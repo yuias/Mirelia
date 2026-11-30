@@ -362,9 +362,11 @@ impl Engine {
 
                 self.shutdown_worker();
                 self.ensure_stream(fmt)?;
-                // A reopen has cleared these inside `ensure_stream` already;
-                // a reused stream has not, and no worker runs until the spawn
-                // below, so nothing sets them again before the new track.
+                // A reopen has cleared these inside `ensure_stream` already; a
+                // reused stream has not. No worker runs until the spawn below, but
+                // the reused stream's callback does: one that read `eof_no_next`
+                // before this clear can still set `ended_signaled` after it. That
+                // window is not closed here.
                 self.shared.eof_no_next.store(false, Ordering::Release);
                 self.shared.ended_signaled.store(false, Ordering::Release);
                 // A reused stream skips the store in `ensure_stream`, and a
