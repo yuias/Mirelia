@@ -27,8 +27,13 @@
       </StackPanel>
     </StackPanel>
 
-    <TextBlock Grid.Row="1" Text="Mirelia is released under the MIT License."
-               Opacity="0.7" TextWrapping="Wrap" />
+    <StackPanel Grid.Row="1" Spacing="4">
+      <TextBlock Text="Mirelia is released under the MIT License."
+                 Opacity="0.7" TextWrapping="Wrap" />
+      <HyperlinkButton Content="https://github.com/yuias/Mirelia"
+                       NavigateUri="https://github.com/yuias/Mirelia"
+                       Padding="0" />
+    </StackPanel>
 
     <Expander Grid.Row="2" Header="Third-party notices"
               HorizontalAlignment="Stretch" VerticalAlignment="Top">
