@@ -64,6 +64,9 @@ jobs:
       # conformance run share this one. Configuring the plugin fetches the
       # r8brain source from GitHub. The harness runs last so its exit code is
       # the step's.
+      # The compiler is the clang that ships with that Visual Studio, because
+      # each MSVC STL release rejects clang versions older than the one it was
+      # released with, and the runner's standalone LLVM on PATH lags behind.
       - name: Build and test the r8brain plugin (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -71,10 +74,12 @@ jobs:
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
           $installPath = & $vswhere -latest -products '*' -property installationPath
           if (-not $installPath) { throw 'Visual Studio was not found.' }
+          $clang = Join-Path $installPath 'VC/Tools/Llvm/x64/bin/clang++.exe'
+          if (-not (Test-Path $clang)) { throw "The Visual Studio C++ Clang component was not found at $clang." }
           Import-Module (Join-Path $installPath 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
           Enter-VsDevShell -VsInstallPath $installPath -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
 
-          cmake -S native/plugins/r8brain-resampler -B build/r8brain-resampler -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release
+          cmake -S native/plugins/r8brain-resampler -B build/r8brain-resampler -G Ninja "-DCMAKE_CXX_COMPILER=$clang" -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build/r8brain-resampler
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
