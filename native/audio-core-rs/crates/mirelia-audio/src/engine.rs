@@ -361,14 +361,17 @@ impl Engine {
                 }
 
                 self.shutdown_worker();
+                // Clear the old track's end-of-queue state before a new stream
+                // can render: its first callback may run inside `open_stream`,
+                // and with the stale flag it would end the queue at once.
+                self.shared.eof_no_next.store(false, Ordering::Release);
+                self.shared.ended_signaled.store(false, Ordering::Release);
                 self.ensure_stream(fmt)?;
                 // A reused stream skips the store in `ensure_stream`, and a
                 // seek before the first track tag is applied scales by this.
                 self.shared
                     .pub_rate
                     .store(source.sample_rate, Ordering::Release);
-                self.shared.eof_no_next.store(false, Ordering::Release);
-                self.shared.ended_signaled.store(false, Ordering::Release);
                 self.spawn_worker(decoder, params, fmt);
                 Ok(())
             }
@@ -1822,6 +1825,77 @@ mod tests {
             gain_db: 0.0,
             user_token: token,
         }
+    }
+
+    /// Wraps `MockBackend` and renders one block from inside `open_stream`,
+    /// as a real backend may when its first callback fires before the start
+    /// call returns.
+    struct EagerBackend(MockBackend);
+
+    impl OutputBackend for EagerBackend {
+        fn name(&self) -> &'static str {
+            "eager"
+        }
+
+        fn enumerate(&mut self) -> Result<Vec<DeviceInfo>, OutputError> {
+            self.0.enumerate()
+        }
+
+        fn probe_device(&mut self, id: Option<&str>) -> Result<DeviceInfo, OutputError> {
+            self.0.probe_device(id)
+        }
+
+        fn open_stream(
+            &mut self,
+            device_id: Option<&str>,
+            format: StreamFormat,
+            options: StreamOptions,
+            mut callback: crate::output::RenderCallback,
+            events: EventSink,
+        ) -> Result<Box<dyn OutputStream>, OutputError> {
+            let mut buf = vec![0.0f32; 512 * usize::from(format.channels)];
+            callback(&mut buf, &RenderInfo::default());
+            self.0
+                .open_stream(device_id, format, options, callback, events)
+        }
+    }
+
+    #[test]
+    fn rate_change_load_starts_when_the_new_stream_renders_before_open_returns() {
+        // Short enough to fit the decode-ahead ring, so the worker reaches EOF
+        // and sets eof_no_next while the track is still playing.
+        let first = tone(44_100, 2, 44_100);
+        let second = tone(48_000, 2, 48_000);
+        let mut e = Engine::new(EngineConfig::default(), Box::new(EagerBackend(MockBackend)));
+        let mut seen = Vec::new();
+        e.open_device(None, None, ShareMode::Shared).unwrap();
+        e.load(Slot::Current, params_for(&first, 1)).unwrap();
+        assert!(wait_for_event(
+            &mut e,
+            &mut seen,
+            EventKind::QueueEmpty,
+            Duration::from_secs(5)
+        ));
+        e.play().unwrap();
+        e.load(Slot::Current, params_for(&second, 2)).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut out = [EngineEvent::default(); 16];
+        while !seen
+            .iter()
+            .any(|ev| ev.kind == EventKind::TrackStarted && ev.token == 2)
+            && Instant::now() < deadline
+        {
+            let n = e.poll_events(&mut out);
+            seen.extend_from_slice(&out[..n]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let pos = e.position();
+        assert!(
+            seen.iter()
+                .any(|ev| ev.kind == EventKind::TrackStarted && ev.token == 2),
+            "new track never started: {pos:?}, events {seen:?}"
+        );
     }
 
     fn fixed(rate: u32) -> Option<StreamFormat> {
