@@ -230,6 +230,10 @@ pub struct Engine {
     // Kept apart from the device state: `close_device` and `open_device` leave
     // the selection alone, so a device recovery does not lose it.
     resampler: Option<Arc<SelectedResampler>>,
+    /// Counts the decode worker's sleeps and waits. Per engine, not a static:
+    /// tests run in parallel and would otherwise add up each other's wakeups.
+    #[cfg(test)]
+    worker_wakes: Arc<AtomicU64>,
 }
 
 impl Engine {
@@ -252,6 +256,8 @@ impl Engine {
             ev_device_rx: spsc::consumer(ev_device.clone()),
             ev_device,
             resampler: None,
+            #[cfg(test)]
+            worker_wakes: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -620,6 +626,10 @@ impl Engine {
             converter: None,
             resampler: self.resampler.clone(),
             convert_in: Vec::new(),
+            ring_capacity: device.ring.capacity(),
+            drain_rate: fmt.sample_rate as usize * usize::from(fmt.channels),
+            #[cfg(test)]
+            wakes: self.worker_wakes.clone(),
         };
 
         let handle = std::thread::Builder::new()
@@ -671,6 +681,27 @@ struct WorkerState {
     /// Swap buffer: holds the source-rate block while `leftover` receives the
     /// converted output.
     convert_in: Vec<f32>,
+    /// Sample capacity of the ring, for the refill watermark.
+    ring_capacity: usize,
+    /// Samples per second the render side drains at real time.
+    drain_rate: usize,
+    /// Test-only: bumped at every place the worker sleeps or waits, so a test
+    /// can bound how often an idle worker wakes up.
+    #[cfg(test)]
+    wakes: Arc<AtomicU64>,
+}
+
+/// How long the ring takes to drain to three quarters at real time. The worker
+/// waits that long and then refills in one burst, instead of waking every few
+/// milliseconds to top up a ring that is nearly full. The watermark is high so
+/// the ring keeps most of `decode_ahead_ms` as underrun headroom: a lower one
+/// would leave a small ring with less audio than one device period asks for.
+/// The floor keeps a ring that is already below the watermark from turning the
+/// wait into a busy loop.
+fn refill_wait(w: &WorkerState, ring: &Producer<f32>) -> Duration {
+    let fill = w.ring_capacity - ring.free();
+    let above = fill.saturating_sub(w.ring_capacity * 3 / 4);
+    Duration::from_secs_f64(above as f64 / w.drain_rate as f64).max(Duration::from_millis(2))
 }
 
 /// Puts the converter in the state a new run for `w.current` needs. A track at
@@ -709,6 +740,10 @@ fn worker_loop(
     reset_converter(&mut w);
     start_track(&mut w, &mut tags, &mut events, &ring, TAG_TRACK_START, None);
 
+    // A command that arrived while the worker was waiting for the ring to drain.
+    // The wait is a channel receive so a command ends it at once; the command is
+    // kept here and handled with the others at the top of the loop.
+    let mut pending: Option<Cmd> = None;
     loop {
         // Report a plugin failure the stage absorbed. Each call that can record
         // one returns here before the stage can be replaced.
@@ -718,7 +753,11 @@ fn worker_loop(
 
         // Commands first; they beat production.
         loop {
-            match cmd.try_recv() {
+            let received = match pending.take() {
+                Some(c) => Ok(c),
+                None => cmd.try_recv(),
+            };
+            match received {
                 Ok(Cmd::Shutdown) => return,
                 Ok(Cmd::SetNext(next)) => {
                     w.next = next;
@@ -754,7 +793,14 @@ fn worker_loop(
             let pushed = ring.push_slice(&w.leftover[w.leftover_pos..]);
             w.leftover_pos += pushed;
             if w.leftover_pos < w.leftover.len() {
-                std::thread::sleep(Duration::from_millis(2));
+                #[cfg(test)]
+                w.wakes.fetch_add(1, Ordering::Relaxed);
+                match cmd.recv_timeout(refill_wait(&w, &ring)) {
+                    Ok(c) => pending = Some(c),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+
                 continue;
             }
         }
@@ -803,13 +849,28 @@ fn worker_loop(
                     push_event(&mut events, EventKind::QueueEmpty, w.params.user_token, 0);
                 }
 
-                std::thread::sleep(Duration::from_millis(5));
+                #[cfg(test)]
+                w.wakes.fetch_add(1, Ordering::Relaxed);
+                // Nothing more to decode until the host sends a command, so block
+                // instead of polling.
+                match cmd.recv() {
+                    Ok(c) => pending = Some(c),
+                    Err(_) => return,
+                }
+
                 continue;
             }
         }
 
         if ring.free() < 2048 {
-            std::thread::sleep(Duration::from_millis(3));
+            #[cfg(test)]
+            w.wakes.fetch_add(1, Ordering::Relaxed);
+            match cmd.recv_timeout(refill_wait(&w, &ring)) {
+                Ok(c) => pending = Some(c),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+
             continue;
         }
 
@@ -1090,7 +1151,15 @@ fn render_callback(
         // Smoothed volume over the delivered audio.
         let target = f32::from_bits(shared.volume_bits.load(Ordering::Acquire));
         for frame in buf[..filled].chunks_mut(channels) {
-            volume += (target - volume) * 0.005;
+            // The one-pole step shrinks with the distance, so in f32 it stalls
+            // just short of the target (0.999994 for 1.0). Snap once close, so
+            // unity volume ends up bit-transparent again after a change.
+            if (target - volume).abs() < 1e-4 {
+                volume = target;
+            } else {
+                volume += (target - volume) * 0.005;
+            }
+
             for sample in frame {
                 *sample *= volume;
             }
@@ -2666,5 +2735,164 @@ mod tests {
         for (what, thread) in calls.iter() {
             assert_eq!(thread.as_deref(), Some("mirelia-decode"), "{what}");
         }
+    }
+
+    /// A backend that pulls the callback at real-time pace, like a sound card.
+    /// `MockBackend` drains the ring far faster than real time, so it cannot
+    /// show how often the worker wakes while the ring is mostly full.
+    struct RealtimeBackend;
+
+    impl OutputBackend for RealtimeBackend {
+        fn name(&self) -> &'static str {
+            "realtime"
+        }
+
+        fn enumerate(&mut self) -> Result<Vec<DeviceInfo>, OutputError> {
+            MockBackend.enumerate()
+        }
+
+        fn probe_device(&mut self, id: Option<&str>) -> Result<DeviceInfo, OutputError> {
+            MockBackend.probe_device(id)
+        }
+
+        fn open_stream(
+            &mut self,
+            _device_id: Option<&str>,
+            format: StreamFormat,
+            _options: StreamOptions,
+            mut callback: crate::output::RenderCallback,
+            _events: EventSink,
+        ) -> Result<Box<dyn OutputStream>, OutputError> {
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop2 = stop.clone();
+            let frames = 512usize;
+            let period = Duration::from_secs_f64(frames as f64 / f64::from(format.sample_rate));
+            let join = std::thread::spawn(move || {
+                let mut buf = vec![0.0f32; frames * usize::from(format.channels)];
+                let mut next = Instant::now();
+                while !stop2.load(Ordering::Acquire) {
+                    callback(&mut buf, &RenderInfo::default());
+                    next += period;
+                    if let Some(wait) = next.checked_duration_since(Instant::now()) {
+                        std::thread::sleep(wait);
+                    }
+                }
+            });
+            Ok(Box::new(MockStream {
+                stop,
+                join: Some(join),
+                format,
+            }))
+        }
+    }
+
+    fn realtime_engine() -> Engine {
+        let mut e = Engine::new(EngineConfig::default(), Box::new(RealtimeBackend));
+        e.open_device(None, None, ShareMode::Shared).unwrap();
+        e
+    }
+
+    /// Worker wakeups over `window`.
+    fn wakes_during(e: &Engine, window: Duration) -> u64 {
+        let before = e.worker_wakes.load(Ordering::Relaxed);
+        std::thread::sleep(window);
+        e.worker_wakes.load(Ordering::Relaxed) - before
+    }
+
+    #[test]
+    fn worker_wakeups_bounded_while_playing() {
+        // Longer than the 2 s ring and longer than the whole test, so the
+        // worker keeps refilling and never reaches the end of the source.
+        let wav = tone(44_100, 2, 44_100 * 8);
+        let mut e = realtime_engine();
+        e.load(Slot::Current, params_for(&wav, 1)).unwrap();
+        e.play().unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+
+        // A worker that wakes too rarely would let the ring run dry, so watch
+        // for a stall while counting.
+        let before = e.worker_wakes.load(Ordering::Relaxed);
+        let end = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < end {
+            assert_ne!(e.position().state, State::Stalled, "engine stalled");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let wakes = e.worker_wakes.load(Ordering::Relaxed) - before;
+        eprintln!("playing: {wakes} wakeups in 2 s");
+        assert!(wakes < 10, "{wakes} wakeups in 2 s while playing");
+    }
+
+    #[test]
+    fn worker_wakeups_bounded_while_paused() {
+        let wav = tone(44_100, 2, 44_100 * 8);
+        let mut e = realtime_engine();
+        e.load(Slot::Current, params_for(&wav, 1)).unwrap();
+        e.play().unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        e.pause().unwrap();
+        // Start counting right after a wakeup that has refilled the ring. A full
+        // wait is then the time the 2 s ring takes to drain a quarter, 500 ms,
+        // so the 900 ms window holds at most two wakeups wherever the pause fell
+        // in the worker's wait.
+        let seen = e.worker_wakes.load(Ordering::Relaxed);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while e.worker_wakes.load(Ordering::Relaxed) == seen {
+            assert!(Instant::now() < deadline, "worker never woke after pause");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        std::thread::sleep(Duration::from_millis(100));
+
+        let wakes = wakes_during(&e, Duration::from_millis(900));
+        eprintln!("paused: {wakes} wakeups in 900 ms");
+        assert!(wakes <= 2, "{wakes} wakeups in 900 ms while paused");
+    }
+
+    #[test]
+    fn worker_waits_without_polling_at_queue_end() {
+        let wav = tone(44_100, 2, 44_100);
+        let mut e = realtime_engine();
+        let mut seen = Vec::new();
+        e.load(Slot::Current, params_for(&wav, 1)).unwrap();
+        e.play().unwrap();
+        assert!(wait_for_event(
+            &mut e,
+            &mut seen,
+            EventKind::QueueEmpty,
+            Duration::from_secs(5)
+        ));
+
+        let wakes = wakes_during(&e, Duration::from_secs(1));
+        eprintln!("queue end: {wakes} wakeups in 1 s");
+        assert!(wakes <= 1, "{wakes} wakeups in 1 s after QueueEmpty");
+    }
+
+    /// After a volume change that ends back at unity, the output must be the
+    /// decoder's samples again, not samples scaled by a ramp that stopped just
+    /// short of 1.0.
+    #[test]
+    fn volume_ramp_reaches_target_exactly() {
+        let frames = 20_000;
+        let source = cosine(44_100, frames);
+        let wav = write_wav(44_100, 1, &source);
+        // The stepped backend renders only the frames the test releases, so the
+        // volume changes land at fixed frames however the threads are scheduled.
+        let (mut e, step) = stepped_engine(EngineConfig::default(), fixed(44_100));
+        e.load(Slot::Current, params_for(&wav, 1)).unwrap();
+        e.set_volume(0.2).unwrap();
+        e.play().unwrap();
+        render(&e, &step, 5_000);
+        e.set_volume(1.0).unwrap();
+        render(&e, &step, frames - 5_000);
+
+        let out = step.sink.lock().unwrap().clone();
+        assert_eq!(out.len(), frames);
+        // The change really attenuated the start, so the ramp ran.
+        assert!(out[2_000..4_000] != source[2_000..4_000]);
+        // The ramp from 0.2 settles within 1e-4 of 1.0 after about 1 800 frames,
+        // well before the tail.
+        let tail = 10_000;
+        assert!(out[tail..] == source[tail..], "ramp stopped short of 1.0");
     }
 }
