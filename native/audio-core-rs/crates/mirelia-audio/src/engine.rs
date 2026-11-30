@@ -361,12 +361,12 @@ impl Engine {
                 }
 
                 self.shutdown_worker();
-                // Clear the old track's end-of-queue state before a new stream
-                // can render: its first callback may run inside `open_stream`,
-                // and with the stale flag it would end the queue at once.
+                self.ensure_stream(fmt)?;
+                // A reopen has cleared these inside `ensure_stream` already;
+                // a reused stream has not, and no worker runs until the spawn
+                // below, so nothing sets them again before the new track.
                 self.shared.eof_no_next.store(false, Ordering::Release);
                 self.shared.ended_signaled.store(false, Ordering::Release);
-                self.ensure_stream(fmt)?;
                 // A reused stream skips the store in `ensure_stream`, and a
                 // seek before the first track tag is applied scales by this.
                 self.shared
@@ -559,6 +559,15 @@ impl Engine {
         }
 
         self.device = None; // drop the old stream (stops its render thread)
+
+        // Clear the old track's end-of-queue state only now. Before the drop
+        // the old render callback may still run: one that already read
+        // `eof_no_next` would find `ended_signaled` cleared, end the queue
+        // for the old token and leave the flag set, which swallows the new
+        // track's own end. The new stream's first callback may run inside
+        // `open_stream`, so this must come before it.
+        self.shared.eof_no_next.store(false, Ordering::Release);
+        self.shared.ended_signaled.store(false, Ordering::Release);
 
         let request = self
             .request
@@ -1895,6 +1904,154 @@ mod tests {
             seen.iter()
                 .any(|ev| ev.kind == EventKind::TrackStarted && ev.token == 2),
             "new track never started: {pos:?}, events {seen:?}"
+        );
+    }
+
+    /// Opens the first stream like `MockBackend`, except that its render
+    /// thread pauses once playback starts and its drop runs the old callback
+    /// again. That is the window in which a callback of the stream being
+    /// replaced still runs while `load` swaps streams. Later streams are
+    /// plain mock streams.
+    struct LateCallbackBackend {
+        shared: Arc<std::sync::OnceLock<Arc<Shared>>>,
+        opened: usize,
+    }
+
+    struct LateCallbackStream {
+        shared: Arc<std::sync::OnceLock<Arc<Shared>>>,
+        callback: Arc<std::sync::Mutex<crate::output::RenderCallback>>,
+        stop: Arc<AtomicBool>,
+        join: Option<JoinHandle<()>>,
+        format: StreamFormat,
+    }
+
+    impl OutputStream for LateCallbackStream {
+        fn format(&self) -> StreamFormat {
+            self.format
+        }
+    }
+
+    impl Drop for LateCallbackStream {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            if let Some(j) = self.join.take() {
+                let _ = j.join();
+            }
+
+            // The old callback had already read `eof_no_next` as true before
+            // `load` cleared it. Setting it again stands in for that read,
+            // which a test cannot place between two loads inside the
+            // callback; with the clear after this drop the store is moot.
+            let shared = self.shared.get().expect("shared handle set");
+            shared.eof_no_next.store(true, Ordering::Release);
+            let mut callback = self.callback.lock().unwrap();
+            let mut buf = vec![0.0f32; 512 * usize::from(self.format.channels)];
+            // Enough blocks to drain the ring and reach its end.
+            for _ in 0..400 {
+                callback(&mut buf, &RenderInfo::default());
+            }
+        }
+    }
+
+    impl OutputBackend for LateCallbackBackend {
+        fn name(&self) -> &'static str {
+            "late-callback"
+        }
+
+        fn enumerate(&mut self) -> Result<Vec<DeviceInfo>, OutputError> {
+            MockBackend.enumerate()
+        }
+
+        fn probe_device(&mut self, id: Option<&str>) -> Result<DeviceInfo, OutputError> {
+            MockBackend.probe_device(id)
+        }
+
+        fn open_stream(
+            &mut self,
+            device_id: Option<&str>,
+            format: StreamFormat,
+            options: StreamOptions,
+            callback: crate::output::RenderCallback,
+            events: EventSink,
+        ) -> Result<Box<dyn OutputStream>, OutputError> {
+            self.opened += 1;
+            if self.opened > 1 {
+                return MockBackend.open_stream(device_id, format, options, callback, events);
+            }
+
+            let callback = Arc::new(std::sync::Mutex::new(callback));
+            let stop = Arc::new(AtomicBool::new(false));
+            let join = {
+                let callback = callback.clone();
+                let stop = stop.clone();
+                let shared = self.shared.clone();
+                let period = 512 * usize::from(format.channels);
+                std::thread::spawn(move || {
+                    let mut buf = vec![0.0f32; period];
+                    while !stop.load(Ordering::Acquire) {
+                        // Leave the ring alone once playback starts, so the
+                        // track's tail is still queued when the stream drops.
+                        if !shared.get().unwrap().playing.load(Ordering::Acquire) {
+                            (callback.lock().unwrap())(&mut buf, &RenderInfo::default());
+                        }
+
+                        std::thread::sleep(Duration::from_micros(500));
+                    }
+                })
+            };
+            Ok(Box::new(LateCallbackStream {
+                shared: self.shared.clone(),
+                callback,
+                stop,
+                join: Some(join),
+                format,
+            }))
+        }
+    }
+
+    #[test]
+    fn rate_change_load_signals_the_new_track_end_after_a_late_old_callback() {
+        let first = tone(44_100, 2, 44_100);
+        let second = tone(48_000, 2, 4_800);
+        let shared = Arc::new(std::sync::OnceLock::new());
+        let mut e = Engine::new(
+            EngineConfig::default(),
+            Box::new(LateCallbackBackend {
+                shared: shared.clone(),
+                opened: 0,
+            }),
+        );
+        shared.set(e.shared.clone()).ok().unwrap();
+        let mut seen = Vec::new();
+        e.open_device(None, None, ShareMode::Shared).unwrap();
+        e.load(Slot::Current, params_for(&first, 1)).unwrap();
+        assert!(wait_for_event(
+            &mut e,
+            &mut seen,
+            EventKind::QueueEmpty,
+            Duration::from_secs(5)
+        ));
+        e.play().unwrap();
+        // The new rate reopens the stream; the old callback then ends the old
+        // track and stops playback, so playback is started again.
+        e.load(Slot::Current, params_for(&second, 2)).unwrap();
+        e.play().unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut out = [EngineEvent::default(); 16];
+        while !seen
+            .iter()
+            .any(|ev| ev.kind == EventKind::TrackEnded && ev.token == 2)
+            && Instant::now() < deadline
+        {
+            let n = e.poll_events(&mut out);
+            seen.extend_from_slice(&out[..n]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(
+            seen.iter()
+                .any(|ev| ev.kind == EventKind::TrackEnded && ev.token == 2),
+            "the new track's end was never signalled: events {seen:?}"
         );
     }
 
