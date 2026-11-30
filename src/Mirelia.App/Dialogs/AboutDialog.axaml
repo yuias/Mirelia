@@ -7,9 +7,11 @@
         MaxHeight="600"
         CanResize="False"
         WindowStartupLocation="CenterOwner">
-  <StackPanel Margin="24" Spacing="16">
+  <!-- The notices row takes whatever height MaxHeight leaves, so expanding
+       them shrinks the scroll area instead of pushing Close off the window. -->
+  <Grid Margin="24" RowSpacing="16" RowDefinitions="Auto,Auto,*,Auto,Auto">
 
-    <StackPanel Orientation="Horizontal" Spacing="16">
+    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="16">
       <!-- The 256px asset is the only raster we ship; ask for a quality
            downscale so the mark stays clean at this size. -->
       <Image Source="avares://Mirelia.App/Assets/Mirelia-icon-256.png"
@@ -25,17 +27,18 @@
       </StackPanel>
     </StackPanel>
 
-    <TextBlock Text="Mirelia is released under the MIT License."
+    <TextBlock Grid.Row="1" Text="Mirelia is released under the MIT License."
                Opacity="0.7" TextWrapping="Wrap" />
 
-    <Expander Header="Third-party notices">
+    <Expander Grid.Row="2" Header="Third-party notices"
+              HorizontalAlignment="Stretch" VerticalAlignment="Top">
       <ScrollViewer MaxHeight="280" HorizontalScrollBarVisibility="Disabled">
         <SelectableTextBlock x:Name="NoticesText"
                              FontSize="12" TextWrapping="Wrap" />
       </ScrollViewer>
     </Expander>
 
-    <StackPanel Spacing="4">
+    <StackPanel Grid.Row="3" Spacing="4">
       <TextBlock Text="Log file" Opacity="0.7" />
       <!-- Selectable so it can be pasted into a bug report; absent when the
            log could not be opened. -->
@@ -43,7 +46,7 @@
                            TextWrapping="Wrap" Opacity="0.5" />
     </StackPanel>
 
-    <Button Content="Close" Classes="accent" HorizontalAlignment="Right"
+    <Button Grid.Row="4" Content="Close" Classes="accent" HorizontalAlignment="Right"
             Click="OnClose" IsDefault="True" IsCancel="True" />
-  </StackPanel>
+  </Grid>
 </Window>
