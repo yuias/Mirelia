@@ -691,13 +691,16 @@ struct WorkerState {
     wakes: Arc<AtomicU64>,
 }
 
-/// How long the ring takes to drain to half at real time. The worker waits that
-/// long and then refills in one burst, instead of waking every few milliseconds
-/// to top up a ring that is nearly full. The floor keeps a ring that is already
-/// below the watermark from turning the wait into a busy loop.
+/// How long the ring takes to drain to three quarters at real time. The worker
+/// waits that long and then refills in one burst, instead of waking every few
+/// milliseconds to top up a ring that is nearly full. The watermark is high so
+/// the ring keeps most of `decode_ahead_ms` as underrun headroom: a lower one
+/// would leave a small ring with less audio than one device period asks for.
+/// The floor keeps a ring that is already below the watermark from turning the
+/// wait into a busy loop.
 fn refill_wait(w: &WorkerState, ring: &Producer<f32>) -> Duration {
     let fill = w.ring_capacity - ring.free();
-    let above = fill.saturating_sub(w.ring_capacity / 2);
+    let above = fill.saturating_sub(w.ring_capacity * 3 / 4);
     Duration::from_secs_f64(above as f64 / w.drain_rate as f64).max(Duration::from_millis(2))
 }
 
@@ -2828,9 +2831,10 @@ mod tests {
         e.play().unwrap();
         std::thread::sleep(Duration::from_secs(1));
         e.pause().unwrap();
-        // Start counting right after a wakeup that has refilled the ring. The
-        // next one is then a full wait away, so the window holds one wakeup
-        // wherever the pause fell in the worker's wait.
+        // Start counting right after a wakeup that has refilled the ring. A full
+        // wait is then the time the 2 s ring takes to drain a quarter, 500 ms,
+        // so the 900 ms window holds at most two wakeups wherever the pause fell
+        // in the worker's wait.
         let seen = e.worker_wakes.load(Ordering::Relaxed);
         let deadline = Instant::now() + Duration::from_secs(3);
         while e.worker_wakes.load(Ordering::Relaxed) == seen {
@@ -2840,9 +2844,9 @@ mod tests {
 
         std::thread::sleep(Duration::from_millis(100));
 
-        let wakes = wakes_during(&e, Duration::from_secs(1));
-        eprintln!("paused: {wakes} wakeups in 1 s");
-        assert!(wakes < 2, "{wakes} wakeups in 1 s while paused");
+        let wakes = wakes_during(&e, Duration::from_millis(900));
+        eprintln!("paused: {wakes} wakeups in 900 ms");
+        assert!(wakes <= 2, "{wakes} wakeups in 900 ms while paused");
     }
 
     #[test]

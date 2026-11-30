@@ -94,7 +94,7 @@ void          mireliaDevicesFree(MireliaEngine *e);
 typedef struct MireliaEngineConfig {
     uint32_t abi_version;        /* must be MIRELIA_ABI_VERSION */
     uint32_t target_latency_ms;  /* hint; 0 = backend default */
-    uint32_t decode_ahead_ms;    /* ring buffer depth, default 2000 */
+    uint32_t decode_ahead_ms;    /* ring buffer depth, default 2000, min 200; 75-100% of it stays buffered */
     int      allow_resample;     /* 0 = fail rather than resample */
     int      dither_to_int;      /* TPDF dither on float->int: 0 = off,
                                     2 = only on tracks the backend had to

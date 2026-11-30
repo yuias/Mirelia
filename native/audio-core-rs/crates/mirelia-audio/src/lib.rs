@@ -35,7 +35,10 @@ pub enum DitherMode {
 pub struct EngineConfig {
     /// Output latency hint in milliseconds; 0 means backend default.
     pub target_latency_ms: u32,
-    /// Decode-ahead ring buffer depth in milliseconds.
+    /// Decode-ahead ring buffer depth in milliseconds, at least 200. The decode
+    /// worker refills the ring in bursts once it has drained to three quarters,
+    /// so the audio buffered against decoder stalls varies between 75% and
+    /// 100% of this depth.
     pub decode_ahead_ms: u32,
     /// When false, a load that needs Mirelia's own sample-rate conversion
     /// (a fixed output rate that differs from the source's) fails with a
