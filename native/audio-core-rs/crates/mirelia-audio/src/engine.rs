@@ -1148,7 +1148,15 @@ fn render_callback(
         // Smoothed volume over the delivered audio.
         let target = f32::from_bits(shared.volume_bits.load(Ordering::Acquire));
         for frame in buf[..filled].chunks_mut(channels) {
-            volume += (target - volume) * 0.005;
+            // The one-pole step shrinks with the distance, so in f32 it stalls
+            // just short of the target (0.999994 for 1.0). Snap once close, so
+            // unity volume ends up bit-transparent again after a change.
+            if (target - volume).abs() < 1e-4 {
+                volume = target;
+            } else {
+                volume += (target - volume) * 0.005;
+            }
+
             for sample in frame {
                 *sample *= volume;
             }
@@ -2854,5 +2862,53 @@ mod tests {
         let wakes = wakes_during(&e, Duration::from_secs(1));
         eprintln!("queue end: {wakes} wakeups in 1 s");
         assert!(wakes <= 1, "{wakes} wakeups in 1 s after QueueEmpty");
+    }
+
+    /// After a volume change that ends back at unity, the output must be the
+    /// decoder's samples again, not samples scaled by a ramp that stopped just
+    /// short of 1.0.
+    #[test]
+    fn volume_ramp_reaches_target_exactly() {
+        // Fits the 2 s ring, so it is decoded in full before play and the worker
+        // cannot starve the render side midway.
+        let frames = 80_000;
+        let source = cosine(44_100, frames);
+        let wav = write_wav(44_100, 1, &source);
+        let sink = Sink::default();
+        let mut e = Engine::new(
+            EngineConfig::default(),
+            Box::new(CapturingBackend { sink: sink.clone() }),
+        );
+        e.open_device(None, None, ShareMode::Shared).unwrap();
+        let mut seen = Vec::new();
+        e.load(Slot::Current, params_for(&wav, 1)).unwrap();
+        // Decoded before play, so the ramp is the only thing that can change the
+        // samples.
+        assert!(wait_for_event(
+            &mut e,
+            &mut seen,
+            EventKind::QueueEmpty,
+            Duration::from_secs(10)
+        ));
+        e.set_volume(0.2).unwrap();
+        e.play().unwrap();
+        // Back to unity once the ramp has settled near 0.2.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while e.position().frame < 5_000 {
+            assert!(Instant::now() < deadline, "playback never started");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        e.set_volume(1.0).unwrap();
+        wait_for_idle(&e);
+
+        let out = rendered_sound(e, &sink);
+        assert_eq!(out.len(), frames);
+        // The change really attenuated the start, so the ramp ran.
+        assert!(out[2_000..4_000] != source[2_000..4_000]);
+        // The last 20 000 frames are far past the ramp's time constant of 200
+        // frames, and leave room for a slow machine to apply the change late.
+        let tail = frames - 20_000;
+        assert!(out[tail..] == source[tail..], "ramp stopped short of 1.0");
     }
 }
