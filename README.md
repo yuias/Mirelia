@@ -101,9 +101,11 @@ build/conformance/Release/abi-conformance.exe \
 
 ## Packaging
 
-An archive for the host platform — app, CLI, native backend and, on Windows,
-the r8brain sample resampler plugin — framework-dependent, so the target machine
-needs the .NET runtime:
+An archive for the host platform with the app, the CLI and the native backend.
+On Windows it also carries the r8brain sample resampler plugin and is
+framework-dependent, so the target machine needs the .NET runtime. On macOS it
+is a disk image holding a self-contained `Mirelia.app`, with the CLI at
+`Mirelia.app/Contents/MacOS/mirelia-cli`:
 
 ```sh
 dotnet run scripts/package.cs
@@ -115,7 +117,9 @@ Windows" in [AGENTS.md](AGENTS.md). Configuring the plugin fetches the r8brain
 source, which needs network access. `--skip-native` reuses the backend and the
 plugin already built and needs neither.
 
-Writes `artifacts/Mirelia-<version>-<githash>.zip`. On Windows the archive also
+Writes `artifacts/Mirelia-<version>-<githash>.zip`, or `.dmg` on macOS. The
+app and image are unsigned, so a copy downloaded on another Mac is stopped by
+Gatekeeper; one built on the same Mac opens normally. On Windows the archive also
 needs the Visual C++ 2015-2022 redistributable, because the Rust audio backend
 links `VCRUNTIME140.dll` dynamically. The MSIX covers this with a framework
 package instead.
