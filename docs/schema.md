@@ -16,7 +16,8 @@ mmap_size    = 268435456
 
 ## Which file is open
 
-One library at a time. The app opens `%APPDATA%/Mirelia/library.db` unless
+One library at a time. The app opens `library.db` in `%APPDATA%/Mirelia`
+(`~/Library/Application Support/Mirelia` on macOS) unless
 `MIRELIA_DB` is set (tests and the UI smoke run) or the user picked another
 file with **File ▸ Open Library…**, which is remembered in `settings.json` as
 `LibraryPath` and reopened next launch — MIRELIA_DB still outranks it.

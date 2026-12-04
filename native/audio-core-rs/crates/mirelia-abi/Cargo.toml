@@ -21,5 +21,8 @@ windows = { version = "0.62", features = [
     "Win32_System_LibraryLoader",
 ] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+mirelia-out-coreaudio = { path = "../mirelia-out-coreaudio" }
+
 [lints]
 workspace = true

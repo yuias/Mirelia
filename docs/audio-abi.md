@@ -50,6 +50,24 @@ in this order:
 A second backend would be substituted through the same resolver. There is no
 user-facing setting for it.
 
+Inside the library the output API is fixed per platform and reported in
+`MireliaDeviceInfo.backend`:
+
+- `wasapi` on Windows. Exclusive mode negotiates an integer or float device
+  format at the stream's rate and converts on the render thread, with dither.
+- `coreaudio` on macOS. Both modes render through an AUHAL unit; device ids are
+  CoreAudio device UIDs. Shared mode leaves the device rate alone and AUHAL
+  converts. Exclusive mode takes hog mode and switches the device's nominal
+  rate to the stream's, restoring both on close; a rate the device does not
+  list fails with `MireliaErrFormat`, a device hogged by another process with
+  `MireliaErrDeviceBusy`. The HAL takes float even in hog mode and converts to
+  the device's integer format itself, so `dither_to_int` has no effect here.
+  Hogging the system default device makes macOS move the default elsewhere
+  until hog mode is released, so exclusive streams do not report
+  `MireliaEvDeviceChanged`; they still report `MireliaEvDeviceLost`.
+  A mono stream on a multichannel device is copied to the first two channels.
+- `null` elsewhere: no device opens.
+
 ## Plugin ABIs
 
 - `audio_decoder.h` — decode plugins. Single export

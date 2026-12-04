@@ -1,10 +1,40 @@
 [package]
 name = "mirelia-out-coreaudio"
-description = "Mirelia CoreAudio output backend, incl. hog mode (not written yet)"
+description = "Mirelia CoreAudio output backend, shared and hog mode"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+mirelia-audio.workspace = true
+block2 = "0.6"
+dispatch2 = { version = "0.3", default-features = false, features = ["std"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFBase",
+    "CFString",
+] }
+objc2-core-audio = { version = "0.3", default-features = false, features = [
+    "std",
+    "AudioHardware",
+    "block2",
+    "dispatch2",
+    "objc2",
+    "objc2-core-audio-types",
+] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = [
+    "std",
+    "CoreAudioBaseTypes",
+] }
+objc2-audio-toolbox = { version = "0.3", default-features = false, features = [
+    "std",
+    "AUComponent",
+    "AudioComponent",
+    "AudioOutputUnit",
+    "AudioUnitProperties",
+    "objc2-core-audio-types",
+] }
 
 [lints]
 workspace = true

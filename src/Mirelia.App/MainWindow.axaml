@@ -20,7 +20,8 @@
 
   <Window.KeyBindings>
     <!-- InputGesture on the menu item only displays the shortcut. -->
-    <KeyBinding Gesture="Ctrl+L" Command="{Binding LocateNowPlayingCommand}" />
+    <KeyBinding Gesture="{OnPlatform Ctrl+L, macOS=Meta+L}"
+                Command="{Binding LocateNowPlayingCommand}" />
   </Window.KeyBindings>
 
   <Window.Styles>
@@ -90,7 +91,7 @@
                   IsChecked="{Binding Queue.IsOpen, Mode=TwoWay}" />
         <MenuItem Header="Locate Now Playing"
                   Command="{Binding LocateNowPlayingCommand}"
-                  InputGesture="Ctrl+L" />
+                  InputGesture="{OnPlatform Ctrl+L, macOS=Meta+L}" />
         <Separator />
         <MenuItem Header="Columns">
           <!-- Per-view reset lives in the grid's own context menu; this one
@@ -383,7 +384,7 @@
               </MenuItem>
               <MenuItem x:Name="RemoveFromPlaylistMenu"
                         Header="Remove from Playlist"
-                        InputGesture="Delete"
+                        InputGesture="{OnPlatform Delete, macOS=Back}"
                         Click="OnRemoveFromPlaylistClick" />
               <Separator />
               <MenuItem x:Name="ColumnsMenu" Header="Columns" />
@@ -423,7 +424,7 @@
               </MenuItem>
               <MenuItem x:Name="RemoveFromBlockPlaylistMenu"
                         Header="Remove from Playlist"
-                        InputGesture="Delete"
+                        InputGesture="{OnPlatform Delete, macOS=Back}"
                         Click="OnRemoveFromPlaylistClick" />
             </ContextMenu>
           </ListBox.ContextMenu>

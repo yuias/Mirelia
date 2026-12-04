@@ -94,6 +94,13 @@ public partial class MainWindow : Window
     private const double BaseRowHeight = 26;
 
     /// <summary>Initializes the window.</summary>
+    /// <summary>
+    /// The toggle-selection modifier the DataGrid itself uses: Cmd on macOS,
+    /// Ctrl elsewhere.
+    /// </summary>
+    private KeyModifiers CommandModifiers =>
+        this.GetPlatformSettings()?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
+
     public MainWindow()
     {
         InitializeComponent();
@@ -1230,11 +1237,18 @@ public partial class MainWindow : Window
         RemoveFromBlockPlaylistMenu.IsEnabled = vm.BlockSelectedIds.Length > 0;
     }
 
+    /// <summary>
+    /// Whether <paramref name="key"/> is the key that deletes the selection.
+    /// The key labelled "delete" on a Mac keyboard sends Backspace.
+    /// </summary>
+    private static bool IsDeleteKey(Key key) =>
+        key == Key.Delete || (OperatingSystem.IsMacOS() && key == Key.Back);
+
     // Shared by the grid and the grouped block list; the search box and the
     // queue have their own key handling and never reach this.
     private async void OnTrackListKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Delete
+        if (!IsDeleteKey(e.Key)
             || e.KeyModifiers != KeyModifiers.None
             || ViewModel is not { IsStaticPlaylistView: true })
         {
@@ -1330,7 +1344,7 @@ public partial class MainWindow : Window
         // several rows carrying only one, so a plain press inside a
         // multi-selection collapses on release instead.
         if (button.IsLeftButtonPressed
-            && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift)) == 0
+            && (e.KeyModifiers & (CommandModifiers | KeyModifiers.Shift)) == 0
             && vm.IsBlockRowSelected(row.Index)
             && vm.BlockSelectedIds.Length > 1)
         {
@@ -1340,7 +1354,7 @@ public partial class MainWindow : Window
 
         vm.SelectBlockRow(
             row.Index,
-            e.KeyModifiers.HasFlag(KeyModifiers.Control),
+            e.KeyModifiers.HasFlag(CommandModifiers),
             e.KeyModifiers.HasFlag(KeyModifiers.Shift));
     }
 
@@ -1479,7 +1493,7 @@ public partial class MainWindow : Window
 
     private async void OnQueueKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Delete || ViewModel is not { } vm || QueueList.SelectedItems is not { } items)
+        if (!IsDeleteKey(e.Key) || ViewModel is not { } vm || QueueList.SelectedItems is not { } items)
         {
             return;
         }
@@ -1682,10 +1696,11 @@ public partial class MainWindow : Window
         // The grid collapses a multi-selection to the pressed row on press,
         // before a drag can start, so dragging several rows would carry only
         // one. Withhold the press and collapse on release instead, as
-        // Explorer does. Ctrl/Shift presses still go to the grid.
+        // Explorer does. Command (Ctrl or Cmd) and Shift presses still go to
+        // the grid.
         _collapseSelectionOnRelease = null;
         if (_dragPress is not null
-            && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift)) == 0
+            && (e.KeyModifiers & (CommandModifiers | KeyModifiers.Shift)) == 0
             && Grid.SelectedItems is { Count: > 1 } selected
             && selected.Contains(_dragSourceRow))
         {

@@ -9,10 +9,11 @@ behind a C ABI.
 
 ## Platform support
 
-Windows is the supported platform. The solution builds and the app runs on
-macOS, but the audio backend there is a stub — devices do not enumerate and
-nothing plays. CoreAudio output is still to be written. MTP sync is Windows-only
-as well, since it drives the Windows Portable Devices interfaces directly.
+Windows and macOS. Playback uses WASAPI on Windows and CoreAudio on macOS, both
+with a shared mode and an exclusive mode (WASAPI exclusive, CoreAudio hog mode).
+MTP sync and DSP plugins (the r8brain resampler) are Windows-only: MTP drives
+the Windows Portable Devices interfaces directly, and the plugin loader has no
+macOS branch yet.
 
 ## Install
 
@@ -26,6 +27,10 @@ Store or a signature the machine trusts.
 - Rust (stable)
 - CMake — only to run the ABI conformance suite
 - Windows 10/11 SDK — only to build an MSIX
+
+On macOS, `brew install dotnet@10` provides the SDK. The formula is keg-only, so
+put `/opt/homebrew/opt/dotnet@10/bin` on `PATH` and set `DOTNET_ROOT` to
+`/opt/homebrew/opt/dotnet@10/libexec`.
 
 ## Build
 
@@ -46,9 +51,9 @@ the executable. `MIRELIA_AUDIO_CORE` overrides the path outright.
 dotnet run --project src/Mirelia.App
 ```
 
-The library is `%APPDATA%/Mirelia/library.db` (`MIRELIA_DB` overrides it,
-File ▸ Open Library… switches it). Point it at your music with
-File ▸ Add Folder….
+The library is `library.db` in `%APPDATA%/Mirelia` on Windows and in
+`~/Library/Application Support/Mirelia` on macOS (`MIRELIA_DB` overrides it,
+File ▸ Open Library… switches it).
 
 There is also a headless CLI covering scanning, queries, playlists, export and
 ReplayGain:
@@ -97,9 +102,11 @@ build/conformance/Release/abi-conformance.exe \
 
 ## Packaging
 
-An archive for the host platform — app, CLI, native backend and, on Windows,
-the r8brain sample resampler plugin — framework-dependent, so the target machine
-needs the .NET runtime:
+An archive for the host platform with the app, the CLI and the native backend.
+On Windows it also carries the r8brain sample resampler plugin and is
+framework-dependent, so the target machine needs the .NET runtime. On macOS it
+is a disk image holding a self-contained `Mirelia.app`, with the CLI at
+`Mirelia.app/Contents/MacOS/mirelia-cli`:
 
 ```sh
 dotnet run scripts/package.cs
@@ -111,7 +118,9 @@ Windows" in [AGENTS.md](AGENTS.md). Configuring the plugin fetches the r8brain
 source, which needs network access. `--skip-native` reuses the backend and the
 plugin already built and needs neither.
 
-Writes `artifacts/Mirelia-<version>-<githash>.zip`. On Windows the archive also
+Writes `artifacts/Mirelia-<version>-<githash>.zip`, or `.dmg` on macOS. The
+app and image are unsigned, so a copy downloaded on another Mac is stopped by
+Gatekeeper; one built on the same Mac opens normally. On Windows the archive also
 needs the Visual C++ 2015-2022 redistributable, because the Rust audio backend
 links `VCRUNTIME140.dll` dynamically. The MSIX covers this with a framework
 package instead.

@@ -595,7 +595,7 @@ static (string[] Remaining, string? DbPath) ExtractDbOption(string[] args)
 static int PrintHelp(int exitCode)
 {
     Console.WriteLine(
-        """
+        $"""
         mirelia-cli — headless Mirelia harness
 
         Usage:
@@ -620,7 +620,7 @@ static int PrintHelp(int exitCode)
           mirelia-cli native-smoke                 Load the native audio backend.
           mirelia-cli --version                    Print the version and exit.
 
-        The default database is %APPDATA%/Mirelia/library.db.
+        The default database is {DefaultDbPath()}.
         Query DSL reference: docs/query-dsl.md
         """);
     return exitCode;
