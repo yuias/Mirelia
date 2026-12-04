@@ -23,12 +23,14 @@ Store or a signature the machine trusts.
 
 ## Requirements
 
-- .NET SDK 10 (on macOS, `brew install dotnet@10`; the formula is keg-only,
-  so put `/opt/homebrew/opt/dotnet@10/bin` on `PATH` and set `DOTNET_ROOT` to
-  `/opt/homebrew/opt/dotnet@10/libexec`)
+- .NET SDK 10
 - Rust (stable)
 - CMake — only to run the ABI conformance suite
 - Windows 10/11 SDK — only to build an MSIX
+
+On macOS, `brew install dotnet@10` provides the SDK. The formula is keg-only, so
+put `/opt/homebrew/opt/dotnet@10/bin` on `PATH` and set `DOTNET_ROOT` to
+`/opt/homebrew/opt/dotnet@10/libexec`.
 
 ## Build
 
@@ -51,8 +53,7 @@ dotnet run --project src/Mirelia.App
 
 The library is `library.db` in `%APPDATA%/Mirelia` on Windows and in
 `~/Library/Application Support/Mirelia` on macOS (`MIRELIA_DB` overrides it,
-File ▸ Open Library… switches it). Point it at your music with
-File ▸ Add Folder….
+File ▸ Open Library… switches it).
 
 There is also a headless CLI covering scanning, queries, playlists, export and
 ReplayGain:
