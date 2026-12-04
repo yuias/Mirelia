@@ -49,7 +49,8 @@ the executable. `MIRELIA_AUDIO_CORE` overrides the path outright.
 dotnet run --project src/Mirelia.App
 ```
 
-The library is `%APPDATA%/Mirelia/library.db` (`MIRELIA_DB` overrides it,
+The library is `library.db` in `%APPDATA%/Mirelia` on Windows and in
+`~/Library/Application Support/Mirelia` on macOS (`MIRELIA_DB` overrides it,
 File ▸ Open Library… switches it). Point it at your music with
 File ▸ Add Folder….
 
