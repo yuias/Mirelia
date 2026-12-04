@@ -18,7 +18,7 @@
       </DockPanel>
       <TextBox x:Name="QueryBox"
                AcceptsReturn="True" MinHeight="60"
-               FontFamily="Consolas,Cascadia Mono,monospace" />
+               FontFamily="Consolas,Cascadia Mono,Menlo,monospace" />
       <TextBlock Opacity="0.6" FontSize="12"
                  Text="e.g.  genre = &quot;Jazz&quot; AND rating &gt;= 80 ORDER BY added DESC LIMIT 100" />
     </StackPanel>
