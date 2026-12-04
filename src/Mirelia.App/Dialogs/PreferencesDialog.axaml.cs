@@ -99,6 +99,9 @@ public partial class PreferencesDialog : Window
         RateBox.IsEnabled = !noDevices;
 
         DitherCheck.IsChecked = settings.Current.DitherResampled;
+        // CoreAudio takes float even in hog mode and does the integer
+        // conversion itself, so the backend never dithers on macOS.
+        DitherCheck.IsVisible = !OperatingSystem.IsMacOS();
         UpdateFixedRateEnabled();
         RateBox.SelectionChanged += (_, _) => UpdateFixedRateEnabled();
 
