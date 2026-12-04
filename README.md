@@ -9,10 +9,11 @@ behind a C ABI.
 
 ## Platform support
 
-Windows is the supported platform. The solution builds and the app runs on
-macOS, but the audio backend there is a stub — devices do not enumerate and
-nothing plays. CoreAudio output is still to be written. MTP sync is Windows-only
-as well, since it drives the Windows Portable Devices interfaces directly.
+Windows and macOS. Playback uses WASAPI on Windows and CoreAudio on macOS, both
+with a shared mode and an exclusive mode (WASAPI exclusive, CoreAudio hog mode).
+MTP sync and DSP plugins (the r8brain resampler) are Windows-only: MTP drives
+the Windows Portable Devices interfaces directly, and the plugin loader has no
+macOS branch yet.
 
 ## Install
 
@@ -22,7 +23,9 @@ Store or a signature the machine trusts.
 
 ## Requirements
 
-- .NET SDK 10
+- .NET SDK 10 (on macOS, `brew install dotnet@10`; the formula is keg-only,
+  so put `/opt/homebrew/opt/dotnet@10/bin` on `PATH` and set `DOTNET_ROOT` to
+  `/opt/homebrew/opt/dotnet@10/libexec`)
 - Rust (stable)
 - CMake — only to run the ABI conformance suite
 - Windows 10/11 SDK — only to build an MSIX
