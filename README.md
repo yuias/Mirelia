@@ -100,6 +100,15 @@ build/conformance/Release/abi-conformance.exe \
   native/audio-core-rs/target/release/audio_core_rs.dll tests/fixtures
 ```
 
+Pull requests run the lint, formatting and test checks on Linux only, which lints
+the Windows and macOS code without running it. The tests run on Windows and macOS
+after a merge to `main`, and on pull requests that change the output backends, the
+C ABI crate or a plugin. To run them on any other branch:
+
+```sh
+gh workflow run platform-tests.yml --ref <branch>
+```
+
 ## Packaging
 
 An archive for the host platform with the app, the CLI and the native backend.
