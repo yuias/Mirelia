@@ -1,0 +1,111 @@
+name: Release
+
+# A version tag packages both platforms and drafts a GitHub release with the
+# archives attached. A manual run, or a pull request that changes the packaging,
+# only packages; the archives are then on the run's summary page.
+on:
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/package.cs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # The archive name and the version the app reports both come from
+      # Directory.Build.props, not from the tag.
+      - name: Check that the tag matches the project version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match <Version>$version</Version> in Directory.Build.props."
+            exit 1
+          fi
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Set up Rust
+        run: |
+          rustup update stable
+          rustup default stable
+
+      # package.cs runs whichever clang++ is first on PATH. It has to be the one
+      # from this Visual Studio: each MSVC STL release rejects clang versions
+      # older than the one it was released with, and the runner's standalone LLVM
+      # lags behind.
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $installPath = & $vswhere -latest -products '*' -property installationPath
+          if (-not $installPath) { throw 'Visual Studio was not found.' }
+          $llvm = Join-Path $installPath 'VC/Tools/Llvm/x64/bin'
+          if (-not (Test-Path "$llvm/clang++.exe")) { throw "The Visual Studio C++ Clang component was not found in $llvm." }
+          Import-Module (Join-Path $installPath 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $installPath -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $env:PATH = "$llvm;$env:PATH"
+
+          dotnet run scripts/package.cs
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: dotnet run scripts/package.cs
+
+      # Opened outside the checkout, because the library lookup walks up from the
+      # executable and would otherwise find the cargo output and hide a backend
+      # missing from the archive.
+      - name: Smoke test the archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Expand-Archive artifacts/Mirelia-*.zip "$env:RUNNER_TEMP/archive"
+          & (Get-Item "$env:RUNNER_TEMP/archive/*/mirelia-cli.exe") native-smoke
+
+      - name: Smoke test the archive (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p "$RUNNER_TEMP/image"
+          hdiutil attach artifacts/Mirelia-*.dmg -readonly -nobrowse -mountpoint "$RUNNER_TEMP/image"
+          "$RUNNER_TEMP/image/Mirelia.app/Contents/MacOS/mirelia-cli" native-smoke
+          hdiutil detach "$RUNNER_TEMP/image"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Mirelia-${{ runner.os }}
+          path: artifacts/Mirelia-*
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push'
+    needs: package
+    runs-on: ubuntu-slim
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --title "v$GITHUB_REF_NAME" --generate-notes

@@ -17,9 +17,15 @@ macOS branch yet.
 
 ## Install
 
-There is no published release yet. Both packaging routes below build from a
-checkout: the archive runs where you extract it, and the MSIX needs either the
-Store or a signature the machine trusts.
+Archives are on the [releases page](https://github.com/yuias/Mirelia/releases):
+
+- **Windows (x64):** extract the `.zip` and run `Mirelia.App.exe`. It needs the
+  .NET 10 runtime and the Visual C++ 2015-2022 redistributable.
+- **macOS (Apple silicon):** open the `.dmg` and drag the app into Applications.
+  The app is unsigned, so Gatekeeper stops a downloaded copy.
+
+Not every release carries both. The packaging routes below build the same
+archive, or an MSIX, from a checkout.
 
 ## Requirements
 
@@ -145,6 +151,17 @@ Center and are read from the untracked `packaging/msix/identity.json` or from
 flags; see [docs/msix-packaging.md](docs/msix-packaging.md) for those, for the
 `runFullTrust` justification, and for how a packaged install treats the library
 file.
+
+### Releasing
+
+Set `<Version>` in `Directory.Build.props`, merge it, then push a tag with the same
+version and no prefix (`0.2.0`). The release workflow packages Windows and macOS
+and drafts a GitHub release with both archives attached; publish the draft by hand.
+It stops if the tag and `<Version>` differ. To try the packaging without a tag:
+
+```sh
+gh workflow run release.yml
+```
 
 ## Docs
 
