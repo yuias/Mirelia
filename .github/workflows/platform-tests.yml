@@ -44,8 +44,11 @@ jobs:
       - name: Cargo build
         run: cargo build --manifest-path native/audio-core-rs/Cargo.toml
 
+      - name: .NET build
+        run: dotnet build Mirelia.slnx
+
       - name: .NET tests
-        run: dotnet test Mirelia.slnx
+        run: dotnet test Mirelia.slnx --no-build
 
       - name: Native smoke test
         run: dotnet run --project src/Mirelia.Cli --no-build -- native-smoke
