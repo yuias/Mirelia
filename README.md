@@ -17,9 +17,15 @@ macOS branch yet.
 
 ## Install
 
-There is no published release yet. Both packaging routes below build from a
-checkout: the archive runs where you extract it, and the MSIX needs either the
-Store or a signature the machine trusts.
+Archives are on the [releases page](https://github.com/yuias/Mirelia/releases):
+
+- **Windows (x64):** extract the `.zip` and run `Mirelia.App.exe`. It needs the
+  .NET 10 runtime and the Visual C++ 2015-2022 redistributable.
+- **macOS (Apple silicon):** open the `.dmg` and drag the app into Applications.
+  The app is unsigned, so Gatekeeper stops a downloaded copy.
+
+Not every release carries both. The packaging routes below build the same
+archive, or an MSIX, from a checkout.
 
 ## Requirements
 
@@ -100,6 +106,15 @@ build/conformance/Release/abi-conformance.exe \
   native/audio-core-rs/target/release/audio_core_rs.dll tests/fixtures
 ```
 
+Pull requests run the lint, formatting and test checks on Linux only, which lints
+the Windows and macOS code without running it. The tests run on Windows and macOS
+after a merge to `main`, and on pull requests that change the output backends, the
+C ABI crate or a plugin. To run them on any other branch:
+
+```sh
+gh workflow run platform-tests.yml --ref <branch>
+```
+
 ## Packaging
 
 An archive for the host platform with the app, the CLI and the native backend.
@@ -136,6 +151,17 @@ Center and are read from the untracked `packaging/msix/identity.json` or from
 flags; see [docs/msix-packaging.md](docs/msix-packaging.md) for those, for the
 `runFullTrust` justification, and for how a packaged install treats the library
 file.
+
+### Releasing
+
+Set `<Version>` in `Directory.Build.props`, merge it, then push a tag with the same
+version and no prefix (`0.2.0`). The release workflow packages Windows and macOS
+and drafts a GitHub release with both archives attached; publish the draft by hand.
+It stops if the tag and `<Version>` differ. To try the packaging without a tag:
+
+```sh
+gh workflow run release.yml
+```
 
 ## Docs
 

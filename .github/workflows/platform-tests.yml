@@ -1,0 +1,104 @@
+name: Platform tests
+
+# Tests that need the real operating system: the output backends, the DSP plugin
+# loader and the r8brain plugin. Pull requests run it only when they change that
+# code; the Linux checks in ci.yml cover the rest.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/platform-tests.yml
+      - native/audio-core-rs/crates/mirelia-abi/**
+      - native/audio-core-rs/crates/mirelia-out-*/**
+      - native/plugins/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Set up Rust
+        run: |
+          rustup update stable
+          rustup default stable
+
+      - name: Cargo test
+        run: cargo test --manifest-path native/audio-core-rs/Cargo.toml
+
+      # `cargo test` does not produce the shared library that the .NET tests
+      # and the ABI conformance suite load.
+      - name: Cargo build
+        run: cargo build --manifest-path native/audio-core-rs/Cargo.toml
+
+      - name: .NET build
+        run: dotnet build Mirelia.slnx
+
+      - name: .NET tests
+        run: dotnet test Mirelia.slnx --no-build
+
+      - name: Native smoke test
+        run: dotnet run --project src/Mirelia.Cli --no-build -- native-smoke
+
+      - name: Configure DSP plugin conformance suite
+        run: cmake -S native/tests/dsp-plugin-conformance -B build/dsp-conformance
+
+      - name: Build DSP plugin conformance suite
+        run: cmake --build build/dsp-conformance --config Release
+
+      - name: Run DSP plugin conformance suite
+        run: ctest --test-dir build/dsp-conformance -C Release --output-on-failure
+
+      # The runner's Visual Studio version is not ours to choose, so the
+      # developer environment comes from whatever vswhere finds. The developer
+      # environment does not outlive a step, so the plugin build and its
+      # conformance run share this one. Configuring the plugin fetches the
+      # r8brain source from GitHub. The harness runs last so its exit code is
+      # the step's.
+      # The compiler is the clang that ships with that Visual Studio, because
+      # each MSVC STL release rejects clang versions older than the one it was
+      # released with, and the runner's standalone LLVM on PATH lags behind.
+      - name: Build and test the r8brain plugin (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $installPath = & $vswhere -latest -products '*' -property installationPath
+          if (-not $installPath) { throw 'Visual Studio was not found.' }
+          $clang = Join-Path $installPath 'VC/Tools/Llvm/x64/bin/clang++.exe'
+          if (-not (Test-Path $clang)) { throw "The Visual Studio C++ Clang component was not found at $clang." }
+          Import-Module (Join-Path $installPath 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $installPath -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+
+          cmake -S native/plugins/r8brain-resampler -B build/r8brain-resampler -G Ninja "-DCMAKE_CXX_COMPILER=$clang" -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/r8brain-resampler
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          build/dsp-conformance/Release/dsp-plugin-conformance.exe build/r8brain-resampler/mirelia_r8brain.dll
+
+      - name: Configure ABI conformance suite
+        run: cmake -S native/tests/abi-conformance -B build/conformance
+
+      - name: Build ABI conformance suite
+        run: cmake --build build/conformance --config Release
+
+      - name: Run ABI conformance suite (Windows)
+        if: runner.os == 'Windows'
+        run: build/conformance/Release/abi-conformance.exe native/audio-core-rs/target/debug/audio_core_rs.dll tests/fixtures build/dsp-conformance/Release/fixture_resampler_good.dll
+
+      - name: Run ABI conformance suite (macOS)
+        if: runner.os == 'macOS'
+        run: build/conformance/abi-conformance native/audio-core-rs/target/debug/libaudio_core_rs.dylib tests/fixtures
