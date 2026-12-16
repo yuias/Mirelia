@@ -1,12 +1,14 @@
 #!/usr/bin/env dotnet run
-// Builds a release of Mirelia for the host platform and zips it up.
+// Builds a release of Mirelia for the host platform and archives it.
 //
 //   dotnet run scripts/package.cs -- [--output <dir>] [--skip-native]
 //
 // Produces artifacts/Mirelia-<version>-<githash>.zip containing the desktop
 // app, the CLI, and the native audio backend. On Windows it also contains the
-// r8brain resampler plugin under plugins/dsp/. Framework-dependent: the target
-// machine needs the .NET runtime.
+// r8brain resampler plugin under plugins/dsp/ and is framework-dependent: the
+// target machine needs the .NET runtime. On macOS the output is a .dmg instead,
+// holding a self-contained Mirelia.app bundle, with the CLI at
+// Mirelia.app/Contents/MacOS/mirelia-cli. The bundle and image are unsigned.
 //
 // Without --skip-native, a Windows run also builds the plugin with clang and
 // Ninja. That needs the Visual Studio developer environment (see "Building C
@@ -43,7 +45,7 @@ string stem = gitHash is null ? $"Mirelia-{version}" : $"Mirelia-{version}-{gitH
 
 string outputDir = Path.GetFullPath(outputOption ?? Path.Combine(root, "artifacts"));
 string staging = Path.Combine(outputDir, stem);
-string zipPath = Path.Combine(outputDir, stem + ".zip");
+string archivePath = Path.Combine(outputDir, stem + (OperatingSystem.IsMacOS() ? ".dmg" : ".zip"));
 
 // Fail before the long cargo and publish steps rather than after them if the
 // compiler environment for the plugin is missing.
@@ -65,6 +67,13 @@ if (Directory.Exists(staging))
 }
 
 Directory.CreateDirectory(staging);
+
+// Finder launches only bundles, so on macOS the binaries go inside one and the
+// notices stay beside it at the top of the archive.
+string binaries = OperatingSystem.IsMacOS()
+    ? Path.Combine(staging, "Mirelia.app", "Contents", "MacOS")
+    : staging;
+Directory.CreateDirectory(binaries);
 
 if (!skipNative)
 {
@@ -89,11 +98,16 @@ if (!skipNative)
 // Trimming is deliberately not enabled: Avalonia resolves plenty by
 // reflection, and the failures that causes surface at runtime as missing
 // controls, which a smoke run would not necessarily catch.
+//
+// The macOS bundle is self-contained: an app started from Finder gets no
+// DOTNET_ROOT, so it finds only a runtime from Microsoft's installer, never
+// Homebrew's keg-only one.
+string selfContained = OperatingSystem.IsMacOS() ? "true" : "false";
 foreach (string project in (string[])["src/Mirelia.App", "src/Mirelia.Cli"])
 {
     Run(root, "dotnet", "publish", project, "-c", "Release",
-        "-r", rid, "--self-contained", "false",
-        "-p:PublishReadyToRun=true", "-o", staging);
+        "-r", rid, "--self-contained", selfContained,
+        "-p:PublishReadyToRun=true", "-o", binaries);
 }
 
 // The resolver looks for the backend next to the executable; publish does not
@@ -108,7 +122,7 @@ if (!File.Exists(nativeSource))
     return 1;
 }
 
-File.Copy(nativeSource, Path.Combine(staging, nativeName), overwrite: true);
+File.Copy(nativeSource, Path.Combine(binaries, nativeName), overwrite: true);
 
 // The app scans plugins/dsp next to the executable. The plugin is not ported to
 // macOS, so only the Windows archive carries one.
@@ -142,22 +156,107 @@ foreach (string text in Directory.GetFiles(Path.Combine(root, "licenses")))
     File.Copy(text, Path.Combine(licenseStaging, Path.GetFileName(text)), overwrite: true);
 }
 
+if (OperatingSystem.IsMacOS())
+{
+    WriteBundleMetadata(root, Path.Combine(staging, "Mirelia.app", "Contents"), version);
+}
+
 // Debug symbols roughly double the archive and help nobody downstream.
 foreach (string pdb in Directory.GetFiles(staging, "*.pdb", SearchOption.AllDirectories))
 {
     File.Delete(pdb);
 }
 
-if (File.Exists(zipPath))
+if (File.Exists(archivePath))
 {
-    File.Delete(zipPath);
+    File.Delete(archivePath);
 }
 
-ZipFile.CreateFromDirectory(staging, zipPath, CompressionLevel.Optimal, includeBaseDirectory: true);
+if (OperatingSystem.IsMacOS())
+{
+    // The link lets the app be dragged into Applications from the mounted
+    // image, which is the install step a Mac user expects.
+    File.CreateSymbolicLink(Path.Combine(staging, "Applications"), "/Applications");
+    // macOS 26 deprecates `hdiutil create` in favour of `diskutil image`,
+    // which older systems do not have.
+    if (OperatingSystem.IsMacOSVersionAtLeast(26))
+    {
+        Run(root, "diskutil", "image", "create", "from", "--format", "UDZO",
+            "--volumeName", "Mirelia", staging, archivePath);
+    }
+    else
+    {
+        Run(root, "hdiutil", "create", "-volname", "Mirelia", "-srcfolder", staging,
+            "-format", "UDZO", "-ov", archivePath);
+    }
+}
+else
+{
+    ZipFile.CreateFromDirectory(staging, archivePath, CompressionLevel.Optimal, includeBaseDirectory: true);
+}
+
 Directory.Delete(staging, recursive: true);
 
-Console.WriteLine($"wrote {zipPath} ({new FileInfo(zipPath).Length / (1024.0 * 1024.0):F1} MB)");
+Console.WriteLine($"wrote {archivePath} ({new FileInfo(archivePath).Length / (1024.0 * 1024.0):F1} MB)");
 return 0;
+
+// Info.plist names the executable and the icon; the icon set is generated from
+// the master PNG with the system's sips and iconutil.
+static void WriteBundleMetadata(string root, string contents, string version)
+{
+    string resources = Path.Combine(contents, "Resources");
+    string iconset = Path.Combine(Path.GetTempPath(), $"Mirelia-{Environment.ProcessId}.iconset");
+    Directory.CreateDirectory(resources);
+    Directory.CreateDirectory(iconset);
+    try
+    {
+        string master = Path.Combine(root, "resources", "icons", "Mirelia-icon-master-1254.png");
+        foreach (int size in (int[])[16, 32, 128, 256, 512])
+        {
+            Run(root, "sips", "-z", $"{size}", $"{size}", master,
+                "--out", Path.Combine(iconset, $"icon_{size}x{size}.png"));
+            Run(root, "sips", "-z", $"{size * 2}", $"{size * 2}", master,
+                "--out", Path.Combine(iconset, $"icon_{size}x{size}@2x.png"));
+        }
+
+        Run(root, "iconutil", "-c", "icns", iconset, "-o", Path.Combine(resources, "Mirelia.icns"));
+    }
+    finally
+    {
+        Directory.Delete(iconset, recursive: true);
+    }
+
+    File.WriteAllText(Path.Combine(contents, "Info.plist"), $"""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+          <key>CFBundleName</key>
+          <string>Mirelia</string>
+          <key>CFBundleDisplayName</key>
+          <string>Mirelia</string>
+          <key>CFBundleIdentifier</key>
+          <string>app.rly3h.mirelia</string>
+          <key>CFBundleExecutable</key>
+          <string>Mirelia.App</string>
+          <key>CFBundleIconFile</key>
+          <string>Mirelia</string>
+          <key>CFBundlePackageType</key>
+          <string>APPL</string>
+          <key>CFBundleShortVersionString</key>
+          <string>{version}</string>
+          <key>CFBundleVersion</key>
+          <string>{version}</string>
+          <key>CFBundleInfoDictionaryVersion</key>
+          <string>6.0</string>
+          <key>LSMinimumSystemVersion</key>
+          <string>12.0</string>
+          <key>NSHighResolutionCapable</key>
+          <true/>
+        </dict>
+        </plist>
+        """);
+}
 
 static string FindRepoRoot()
 {

@@ -16,7 +16,7 @@ the same `DllImport` resolver. Nothing of it exists yet.
 - On both Windows and macOS, "high quality" means exclusive/hog-mode access,
   native sample-rate follow, no OS-mixer resampling. Rust reaches all of it:
   WASAPI/`IAudioClient3` via the official `windows` crate, CoreAudio via
-  `coreaudio-sys`. There is no capability gap, only an ergonomics gap.
+  the `objc2-core-audio` bindings. There is no capability gap, only an ergonomics gap.
 - The parts genuinely easier in C++ (ASIO SDK, vendor DSP, foobar2000-shaped
   hosts) belong behind the plugin ABI, not in the core.
 - Two implementations behind one ABI are only cheap if the ABI is designed
@@ -37,7 +37,7 @@ the same `DllImport` resolver. Nothing of it exists yet.
 | `symphonia` 0.6 (adopted at 0.5, migrated 2026-08-11) | FFmpeg / OS decoders | Pure-Rust decode for the whole v1 format set with gapless trimming and sample-accurate seek. Known gap: AAC is LC-only — an HE-AAC file decodes as its LC core, at half the sample rate and, for parametric stereo, in mono |
 | `windows` 0.62 | hand-written WASAPI FFI | Official Microsoft bindings for WASAPI/MMDevice; shared mode + `AUTOCONVERTPCM`, and `IAudioClient3` for exclusive mode |
 | `ebur128` 0.1 | hand-written R128 meter | EBU R128 integrated loudness + true peak for ReplayGain 2; a faithful libebur128 port beats re-deriving K-weighting and gating by hand |
-| `coreaudio-sys` (planned) | — | macOS output backend, scheduled after the Windows one |
+| `objc2-core-audio`, `objc2-audio-toolbox` 0.3 (chosen over the planned `coreaudio-sys`, 2026-12-04) | hand-written CoreAudio FFI | macOS output backend (AUHAL, hog mode, property listeners). Generated from the SDK headers ahead of time, so the build needs no libclang, unlike `coreaudio-sys`'s bindgen step |
 
 ## Upgrade to symphonia 0.6 — done 2026-08-11
 

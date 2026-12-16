@@ -2,8 +2,9 @@ namespace Mirelia.Library.Sync;
 
 /// <summary>
 /// <see cref="ISyncFileSink"/> over an ordinary mounted path: SD card reader,
-/// USB stick, UNC share. Drive letters and UNC only — MTP devices have
-/// neither and are handled by <c>Mirelia.Sync.Mtp</c> instead.
+/// USB stick, network share — a drive letter or UNC path on Windows, a mounted
+/// volume on macOS. MTP devices have no such path and are handled by
+/// <c>Mirelia.Sync.Mtp</c> instead.
 /// </summary>
 public sealed class FileSystemSink : ISyncFileSink
 {
@@ -26,7 +27,11 @@ public sealed class FileSystemSink : ISyncFileSink
         {
             try
             {
-                return new DriveInfo(Path.GetPathRoot(_root)!).AvailableFreeSpace;
+                // Windows wants the drive root. Elsewhere the root would be
+                // "/", the system volume, while any path inside a mounted
+                // volume reports that volume.
+                string drive = OperatingSystem.IsWindows() ? Path.GetPathRoot(_root)! : _root;
+                return new DriveInfo(drive).AvailableFreeSpace;
             }
             catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
             {

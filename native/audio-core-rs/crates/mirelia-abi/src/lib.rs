@@ -141,10 +141,15 @@ fn make_backend() -> Box<dyn OutputBackend> {
     Box::new(mirelia_out_wasapi::WasapiBackend::new())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn make_backend() -> Box<dyn OutputBackend> {
-    // CoreAudio lands late in the schedule (Windows first); until then the
-    // engine works but no device can be opened on this platform.
+    Box::new(mirelia_out_coreaudio::CoreAudioBackend::new())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn make_backend() -> Box<dyn OutputBackend> {
+    // No output backend exists for other platforms: the engine works but no
+    // device can be opened.
     struct NullBackend;
     impl OutputBackend for NullBackend {
         fn name(&self) -> &'static str {

@@ -87,11 +87,18 @@ Linked into `audio_core_rs`, the native audio backend.
 | lazy_static | 1.5.0 | MIT OR Apache-2.0 |
 | log | 0.4.33 | MIT OR Apache-2.0 |
 | regex-lite | 0.1.9 | MIT OR Apache-2.0 |
-| windows, windows-core, windows-collections, windows-future, windows-link, windows-numerics, windows-result, windows-strings, windows-threading | 0.62.2 and companions | MIT OR Apache-2.0 |
+| windows, windows-core, windows-collections, windows-future, windows-link, windows-numerics, windows-result, windows-strings, windows-threading (Windows build only) | 0.62.2 and companions | MIT OR Apache-2.0 |
+| objc2-audio-toolbox, objc2-core-audio, objc2-core-audio-types, objc2-core-foundation (macOS build only) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
+| dispatch2 (macOS build only) | 0.3.1 | Zlib OR Apache-2.0 OR MIT |
+| objc2 (macOS build only) | 0.6.5 | MIT |
+| objc2-encode (macOS build only) | 4.1.0 | MIT |
+| objc2-foundation (macOS build only) | 0.3.2 | MIT |
+| block2 (macOS build only) | 0.6.2 | MIT |
 
 Where a crate offers a choice of licenses, Mirelia takes it under the MIT
 option, or under Apache-2.0 for `audio-codec-algorithms`, which offers no MIT
-option; the Zlib text is included for bytemuck's benefit at
+option; the Zlib text is included for the benefit of bytemuck and the objc2
+crates that offer it at
 [licenses/Zlib.txt](licenses/Zlib.txt).
 
 `autocfg`, `proc-macro2`, `quote`, `syn`, `unicode-ident`, `visibility`,

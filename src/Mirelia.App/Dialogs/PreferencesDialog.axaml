@@ -23,11 +23,10 @@
                        IsVisible="False" />
             <ComboBox x:Name="ResamplerBox" HorizontalAlignment="Stretch" IsVisible="False" />
             <CheckBox x:Name="DitherCheck" Content="Dither resampled tracks" />
-            <!-- Shown when the backend enumerated nothing, which on macOS is
-                 every run: there is no output backend there yet. -->
+            <!-- Shown when the backend enumerated nothing. -->
             <TextBlock x:Name="NoDeviceNote" IsVisible="False"
                        Opacity="0.6" FontSize="12" TextWrapping="Wrap"
-                       Text="No output device was found, so nothing here takes effect. Audio output is implemented on Windows only." />
+                       Text="No output device was found, so nothing here takes effect." />
           </StackPanel>
 
           <TextBlock FontWeight="SemiBold" Text="ReplayGain" />
