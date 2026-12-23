@@ -7,6 +7,8 @@ and sync copies playlists to a folder or to a phone over MTP. The app, library
 and query engine are C# 14 on .NET 10 with Avalonia; the audio engine is Rust
 behind a C ABI.
 
+![Mirelia's main window in the album layout, with the playlists on the left and the queue on the right](docs/images/main-window.png)
+
 ## Platform support
 
 Windows and macOS. Playback uses WASAPI on Windows and CoreAudio on macOS, both
