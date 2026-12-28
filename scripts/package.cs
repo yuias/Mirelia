@@ -3,7 +3,7 @@
 //
 //   dotnet run scripts/package.cs -- [--output <dir>] [--skip-native]
 //
-// Produces artifacts/Mirelia-<version>-<githash>.zip containing the desktop
+// Produces artifacts/Mirelia-<version>-<githash>-<rid>.zip containing the desktop
 // app, the CLI, and the native audio backend. On Windows it also contains the
 // r8brain resampler plugin under plugins/dsp/ and is framework-dependent: the
 // target machine needs the .NET runtime. On macOS the output is a .dmg instead,
@@ -41,7 +41,7 @@ string rid = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier
 string root = FindRepoRoot();
 string version = ReadVersion(Path.Combine(root, "Directory.Build.props"));
 string? gitHash = ReadGitHash(root);
-string stem = gitHash is null ? $"Mirelia-{version}" : $"Mirelia-{version}-{gitHash}";
+string stem = gitHash is null ? $"Mirelia-{version}-{rid}" : $"Mirelia-{version}-{gitHash}-{rid}";
 
 string outputDir = Path.GetFullPath(outputOption ?? Path.Combine(root, "artifacts"));
 string staging = Path.Combine(outputDir, stem);
