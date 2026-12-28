@@ -5,7 +5,7 @@
     <LangVersion>14</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <!-- ICU is required: sort keys and search normalization depend on it. -->
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
