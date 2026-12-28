@@ -135,7 +135,7 @@ Windows" in [AGENTS.md](AGENTS.md). Configuring the plugin fetches the r8brain
 source, which needs network access. `--skip-native` reuses the backend and the
 plugin already built and needs neither.
 
-Writes `artifacts/Mirelia-<version>-<githash>.zip`, or `.dmg` on macOS. The
+Writes `artifacts/Mirelia-<version>-<githash>-<rid>.zip`, or `.dmg` on macOS. The
 app and image are unsigned, so a copy downloaded on another Mac is stopped by
 Gatekeeper; one built on the same Mac opens normally. On Windows the archive also
 needs the Visual C++ 2015-2022 redistributable, because the Rust audio backend
