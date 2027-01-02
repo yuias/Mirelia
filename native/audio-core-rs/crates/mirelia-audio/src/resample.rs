@@ -488,7 +488,17 @@ mod tests {
 
     #[test]
     fn cutoff_stays_close_to_nyquist() {
-        let rates = [22050_usize, 44100, 48000, 88200, 96000, 176400, 192000];
+        let rates = [
+            22050_usize,
+            44100,
+            48000,
+            88200,
+            96000,
+            176400,
+            192000,
+            352800,
+            384000,
+        ];
         for &i in &rates {
             for &o in &rates {
                 if i == o {

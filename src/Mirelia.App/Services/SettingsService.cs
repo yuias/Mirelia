@@ -104,7 +104,7 @@ public sealed record AppSettings
     /// treated as "same as source".
     /// </summary>
     public static IReadOnlyList<uint> SupportedOutputSampleRates { get; } =
-        [44100, 48000, 88200, 96000, 176400, 192000];
+        [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000];
 
     /// <summary>
     /// Fixed output sample rate in Hz, or null to play each track at its

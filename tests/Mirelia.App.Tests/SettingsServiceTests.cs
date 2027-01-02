@@ -22,7 +22,7 @@ public sealed class SettingsServiceTests : IDisposable
 
     [Theory]
     [InlineData(44100u)]
-    [InlineData(192000u)]
+    [InlineData(384000u)]
     public void ASavedOutputSampleRateSurvivesAReload(uint rate)
     {
         string path = Path.Combine(_root, "settings.json");
